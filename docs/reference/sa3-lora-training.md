@@ -1,6 +1,6 @@
 # SA3 LoRA training with underfit — how it works here
 
-How our fork of underfit trains SA3 LoRAs on the GPU box (rednax-beast, RTX 3090 24 GB, Ubuntu): setup, what the pipeline actually does with our data, the evidence behind the knobs, and the traps. The upstream [README](../../README.md) is the dashboard manual; this file only holds what the README doesn't say or gets wrong for us. How an agent launches and babysits a run is in **Running a job** below. Open work on the Djrum v1 run (listening, checkpoint shortlist, Mac renders) lives in [../TODO/sa3-lora-finetune.md](../TODO/sa3-lora-finetune.md).
+How our fork of underfit trains SA3 LoRAs on the GPU box (rednax-beast, RTX 3090 24 GB, Ubuntu): setup, what the pipeline actually does with our data, the evidence behind the knobs, and the traps. The upstream [README](../../README.md) is the dashboard manual; this file only holds what the README doesn't say or gets wrong for us. How an agent launches and babysits a run is in **Running a job** below. Open work on the artist-a v1 run (listening, checkpoint shortlist, Mac renders) lives in [../TODO/sa3-lora-finetune.md](../TODO/sa3-lora-finetune.md).
 
 ## Setup on the GPU box
 
@@ -18,7 +18,7 @@ How our fork of underfit trains SA3 LoRAs on the GPU box (rednax-beast, RTX 3090
 - **Crop** (`stable_audio_3/data/dataset.py` `PreEncodedDataset`): with `random_crop` the start is drawn from `[0, last_real_frame − crop]`, so crops never land in padding. One dataset item per *file*, so short tracks are sampled as often as long ones (a 111 s track gets the same weight as a 600 s one).
 - **`seconds_total`** conditioning gets the *whole track's* length, not the crop's. A 47 s crop is labelled e.g. "353 s". Another reason to keep the `seconds_total` conditioner out of the LoRA (below).
 - **Prompts** (`dataset_processing/prompt_templates.py`): per step, one source is picked by the balance weights (tags / paths / fixed text), then the trigger word is prepended with `trigger_pct` probability. CFG dropout (empty prompt) is 10%, same as SA3 pretraining.
-- **Layers:** the **+ Finetune** form's default layer filter trains only the 24 transformer blocks (self-attn, cross-attn, ff → 168 LoRA layers, 19.1 M params at r16) and excludes every conditioning embedder (incl. `seconds_total`) plus `project_in/out` and `pre/postprocess_conv` (`_applyDefaultExclusions` in `dashboard/index.html`). **The raw `/api/runs/new` API has no such default** — a scripted launch must pass `lora_exclude` itself, or it trains all 229 layers. `AI_Audio/sa3lab/train/djrum_uts_v1.json` carries the exact UI list.
+- **Layers:** the **+ Finetune** form's default layer filter trains only the 24 transformer blocks (self-attn, cross-attn, ff → 168 LoRA layers, 19.1 M params at r16) and excludes every conditioning embedder (incl. `seconds_total`) plus `project_in/out` and `pre/postprocess_conv` (`_applyDefaultExclusions` in `dashboard/index.html`). **The raw `/api/runs/new` API has no such default** — a scripted launch must pass `lora_exclude` itself, or it trains all 229 layers. `AI_Audio/sa3lab/train/artist_a_v1.json` carries the exact UI list.
 - **LR schedule:** AdamW (β 0.9/0.95, wd 0.01) + `InverseLR` with exponential warmup 0.995 → LR reaches ~40% of target by step 100, ~92% by step 500, full by ~1k. Decay is negligible (`inv_gamma` 1e6). So nothing much happens in the first few hundred steps.
 - **Precision:** autocast fp16 with grad scaler (`--precision 16-mixed`, hardcoded in the launch command), LoRA weights fp32. The frozen base is cast only if `base_precision` is set: the **form defaults it to fp16**, the API (no key) keeps the shipped **fp32** weights. fp32 base measured no slower and still ~7 GB VRAM, so we use it for quality runs.
 - **Demos** pause training every `demo_every` steps and render each `demo_cond` entry (RF = base model, 50 steps; ARC = the 8-step model swapped in, then base weights restored). `duration` per entry is in seconds and may exceed the training crop.
@@ -28,7 +28,7 @@ How our fork of underfit trains SA3 LoRAs on the GPU box (rednax-beast, RTX 3090
 | | |
 |---|---|
 | Model load + compile | ~1 min |
-| Training | ~1.25 steps/s (fp16 or fp32 base alike). `djrum-uts-v1`: 14k steps + 8 demo rounds = **3 h 18 min** wall clock |
+| Training | ~1.25 steps/s (fp16 or fp32 base alike). `artist-a-v1`: 14k steps + 8 demo rounds = **3 h 18 min** wall clock |
 | VRAM / GPU | ~7.0 GB (lots of headroom); ~80 % average util, ~320 W, max 84 °C (no throttling) |
 | Demo, RF 50 steps | 20 s ≈ 10 s; 120 s ≈ 15 s. ARC 8 steps at 120 s ≈ 5 s. Our 12-demo set at 120 s ≈ 80 s per round |
 | Checkpoint | ~45 MB `.safetensors` at `state/runs/<run>/<hash>/checkpoints/` |
@@ -44,13 +44,13 @@ Community material on SA3 LoRAs is thin (Nov 2026: one public adapter on HF, emp
 - **LR 1e-4, rank 16, alpha = rank** is the default everywhere (Stability, fal, underfit). An ACE-Step rank-64 run at 1e-4 diverged — another model, but a reason not to raise rank and LR together.
 - **Crop 512 latents (~47 s), random.** Long enough to carry the style, short enough not to memorise whole song structures; crops never land in padding (see Crop above).
 - **Batch 1–2.** VRAM allows much more; nobody reports it helping, and larger batch/rank pushes toward memorisation (Pinokio guide, single source).
-- **Prompt format.** SA3 pretraining prompts were random subsets of metadata fields, field names included half the time (`Genres: …, Moods: …`), shuffled half the time, lowercased half the time; the paper says `TrackType: Music, VocalType: Instrumental,` prefixes "significantly improve generation quality" (see `../stable-audio-3/docs/reference/sa3-model-map.md`). So a fixed `TrackType: Music, VocalType: Instrumental` is in-distribution. **`djrum-uts-v1` trained with no trigger word** (Xander's call, `trigger: ""`, `trigger_pct: 0`): the style can only bind to that prefix and to the empty prompt, so any tag prompt starting with the prefix inherits it, and genre-diversity demos may drift toward the dataset sooner than with a trigger. Whether a trigger is worth having is still open; compare against a triggered run before settling it.
+- **Prompt format.** SA3 pretraining prompts were random subsets of metadata fields, field names included half the time (`Genres: …, Moods: …`), shuffled half the time, lowercased half the time; the paper says `TrackType: Music, VocalType: Instrumental,` prefixes "significantly improve generation quality" (see `../stable-audio-3/docs/reference/sa3-model-map.md`). So a fixed `TrackType: Music, VocalType: Instrumental` is in-distribution. **`artist-a-v1` trained with no trigger word** (Xander's call, `trigger: ""`, `trigger_pct: 0`): the style can only bind to that prefix and to the empty prompt, so any tag prompt starting with the prefix inherits it, and genre-diversity demos may drift toward the dataset sooner than with a trigger. Whether a trigger is worth having is still open; compare against a triggered run before settling it.
 - **Our own blind bench (2026-11-05, SA3-medium on MLX, no LoRA; results in the research Claude Doc's Log)** — what it means for training: **tag-style prompts beat descriptive sentences** (+0.67 on a 1–5 scale) → train and demo with key-value tags; **120 s renders beat 30 s on every prompt** (+1.0) → render demos at 120 s, or checkpoints get judged at the model's weakest length; **CFG 3 and the base:ARC 1:2 merge gave nothing** → ARC demos stay CFG 1 / 8 steps, never train against the merge; **squeakfix** (decoder LoRA) is neutral on fresh renders and only helps across encode/decode round trips → irrelevant during training, use it for audio-to-audio at inference. Rating noise was ±1 point and Audiobox/CLAP barely separated variants → choose checkpoints by ear over several prompts and seeds.
 - **Data prep.** Clean beats more: drop off-style tracks, trim long silent intros/outros (Pinokio). Don't transcode MP3 → WAV (adds nothing). Loudness normalisation: one experimental source only — skip.
 
 ## Running a job (agent procedure)
 
-Payload JSONs live in `AI_Audio/sa3lab/train/` (`djrum_uts_v1.json` is the template: layer filter, prompt config, demo set). Everything long-lived is detached so the agent's shell can die without killing anything.
+Payload JSONs live in `AI_Audio/sa3lab/train/` (`artist_a_v1.json` is the template: layer filter, prompt config, demo set). Everything long-lived is detached so the agent's shell can die without killing anything.
 
 1. **Preflight:** `pgrep -af "python[^ ]* .*[l]ora_train.py"` empty; `nvidia-smi` ~0 %; `python3 ../sa3lab/train/uf.py runs` answers (otherwise start the dashboard as in Setup); `df -h ~/SSD2TB` (a 14k run adds ~0.6 GB).
 2. **Launch:** `python3 ../sa3lab/train/uf.py launch <payload.json>` → run id `<name>-<timestamp>`.
@@ -67,7 +67,7 @@ Payload JSONs live in `AI_Audio/sa3lab/train/` (`djrum_uts_v1.json` is the templ
 |---|---|---|---|---|
 | d0 | ARC 8 steps, CFG 1 | the exact training prompt | 42 | the learned style, rendered the way we render at inference — the main one |
 | d1 | ARC | empty | 44 | style absorbed unconditionally (a late-run sign) |
-| d2, d3 | ARC | dataset-adjacent tag prompts, no trigger (Djrum: breakbeat/jungle 170 BPM; ambient/modern classical) | 101, 102 | does the LoRA pull in-style prompts toward the dataset? |
+| d2, d3 | ARC | dataset-adjacent tag prompts, no trigger (artist-a: breakbeat/jungle 170 BPM; ambient/modern classical) | 101, 102 | does the LoRA pull in-style prompts toward the dataset? |
 | d4–d9 | ARC | jazz trio · cinematic orchestral · techno · folk · boom-bap · metal | 201–206 | collapse check: each should stay its genre; the first step where it flips toward the dataset marks the last checkpoint that still generalises |
 | d10 | RF base 50 steps, CFG 7 | training prompt | 42 | lights up first when the run "gets it" |
 | d11 | RF base, CFG 1 | training prompt | 42 | should overtake d10 once CFG 7 over-cooks |
@@ -77,7 +77,7 @@ Payload JSONs live in `AI_Audio/sa3lab/train/` (`djrum_uts_v1.json` is the templ
 - The **loss-curve elbow** (where loss first starts dropping) is often the most interesting checkpoint; past it the run creeps toward memorisation.
 - Signs a run has got it: CFG 7 RF demos sound right first; later CFG 1 sounds cleaner than CFG 7; then even empty-prompt demos take on the style. ARC demos lag but end up cleaner.
 - Keep several checkpoints: memorised ones are still good for audio-to-audio style transfer. The last one is often not the best.
-- **Reading the dashboard charts** (from `djrum-uts-v1`, 14k steps on ~80 windows):
+- **Reading the dashboard charts** (from `artist-a-v1`, 14k steps on ~80 windows):
   - There is no held-out set, so no chart can prove overfitting; the demos are the test. The most telling chart is **Loss by Noise Level**. A steady drop at high noise (σ 0.6–1.0: 0.92 → 0.80 there) means the model is getting better at guessing a whole passage from almost pure noise, i.e. learning (and eventually memorising) the dataset's specific material. Low-noise buckets (fine texture) stayed flat.
   - The σ < 0.4 lines are sparse: the sampler puts only ~1% of steps below σ 0.2. Their EMA wanders (it even "rises") on noise alone; average per 2k-step window from `demos/loss_by_timestep.bin` (`struct "Iff"`: step, σ, loss) before reading anything into them.
   - **LoRA Magnitude** is the global L2 norm of every trainable tensor. For DoRA that's dominated by the magnitude vectors, which start at the base weights' row norms (~2,290 for 168 layers). A slow ~1.3 % decline over 13k steps is just AdamW `weight_decay: 0.01` (from `training_template.json`) at LR 1e-4, i.e. (1 − 1e-6)^13,000. It is not a learning signal; a fast rise or fall would be.

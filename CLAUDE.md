@@ -17,7 +17,7 @@ Xander's fork (`aiXander/underfit`, a submodule of `AI_Audio`) of dadabots' `dad
 | Doc | Open when |
 |---|---|
 | [docs/reference/sa3-lora-training.md](docs/reference/sa3-lora-training.md) | setting up or debugging training on the GPU box, **launching and babysitting a run** (agent procedure, standard 12-demo set), reading the dashboard charts, scripting the dashboard API, choosing knobs (steps, crop, prompts, layer filter) and the evidence behind them, picking checkpoints, or hitting a known underfit bug |
-| [docs/TODO/](docs/TODO/) | continuing planned work — `sa3-lora-finetune.md` holds what's left of the Djrum v1 run (trained 2026-11-05; listening, checkpoint shortlist, Mac renders, v2 ideas) |
+| [docs/TODO/](docs/TODO/) | continuing planned work — `sa3-lora-finetune.md` holds what's left of the artist-a v1 run (trained 2026-11-05; listening, checkpoint shortlist, Mac renders, v2 ideas) |
 | [README.md](README.md) | upstream's dashboard manual (UI walkthrough, adapter formats, Colab). Leave it as upstream wrote it |
 
 ## Standing debugging priors
